@@ -109,7 +109,7 @@ demo_loop:
 
     mov eax, demoFreq[esi * 4]
     mov ebx, demoDur[esi * 4]
-    Icall PlayFreqMidi
+    call PlayFreqMidi
     INVOKE Sleep, ebx
 
     inc esi

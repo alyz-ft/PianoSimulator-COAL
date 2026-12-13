@@ -10,6 +10,8 @@ INCLUDE piano.inc
     recCount        DWORD 0
     activeKeyIdx    SDWORD -1
     statusMsgPtr    DWORD OFFSET msgReady
+    hMidiOut        DWORD 0
+    cursorInfo      CONSOLE_CURSOR_INFO <1, 0>
 
     ; --- Main Status Messages ---
     msgReady        BYTE "Ready! Press any piano key...   ", 0
@@ -20,12 +22,17 @@ INCLUDE piano.inc
     msgRecStart     BYTE "Recording ON (buffer cleared)  ", 0
     msgRecStop      BYTE "Recording OFF. Press P to play ", 0
     msgBye          BYTE "Exiting Piano Simulator. Bye!  ", 0
-    hMidiOut        DWORD 0
+
 
 
 .code
 main PROC
     call Clrscr                     ; Clear console once at startup
+
+    ; Hide blinking console cursor
+    INVOKE GetStdHandle, STD_OUTPUT_HANDLE
+    INVOKE SetConsoleCursorInfo, eax, OFFSET cursorInfo
+
     call InitAudio                  ; Initialize Windows MIDI Grand Piano
 main_loop:
     call DrawPiano                  ; Render UI and current status
