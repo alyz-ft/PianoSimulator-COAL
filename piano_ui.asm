@@ -17,7 +17,7 @@ INCLUDE piano.inc
     COLOR_KEYCAP      EQU yellow + (black * 16)
     COLOR_STATUS_TXT  EQU lightGreen + (black * 16)
 
-    ; --- Header & Dashboard Frame ---
+    ; --- Header & Dashboard Frame (64 chars wide) ---
     strTopFrame       BYTE "+--------------------------------------------------------------+", 0dh, 0ah, 0
     strTitleLine      BYTE "|            x86 ASSEMBLY INTERACTIVE PIANO STUDIO             |", 0dh, 0ah, 0
     strMidFrame       BYTE "+--------------------------------------------------------------+", 0dh, 0ah, 0
@@ -34,9 +34,10 @@ INCLUDE piano.inc
     strLeftMargin     BYTE "|   |", 0
     strRightMargin    BYTE "|  |", 0dh, 0ah, 0
 
-    ; --- Upper Keyboard Row Labels (Black Keys Overlapping White Key Seams) ---
-    wTop4             BYTE "    ", 0
-    wTop2             BYTE "  ", 0
+    ; --- Upper Keyboard Row Labels (Exact 55-char span matching 7 white keys) ---
+    ; Outer white key tops = 5 chars; inner white key tops between sharps = 3 chars
+    wTop5             BYTE "     ", 0
+    wTop3             BYTE "   ", 0
 
     b1Row1            BYTE "[ W ]", 0
     b1Row2            BYTE " C#  ", 0
@@ -74,7 +75,7 @@ INCLUDE piano.inc
     strCtrlRow2       BYTE "|   [P]        Play Recording        [M]  Play Demo Song       |", 0dh, 0ah, 0
     strCtrlRow3       BYTE "|   [V]        Export melody.txt     [Q]  Quit Simulator       |", 0dh, 0ah, 0
     strStatusLeft     BYTE "|  > ", 0
-    strStatusRight    BYTE "                           |", 0dh, 0ah, 0
+    strStatusRight    BYTE "                          |", 0dh, 0ah, 0
 
 .code
 PrintWhitePart PROC
@@ -120,8 +121,8 @@ DrawUpperSharpRow PROC
     mov edx, OFFSET strLeftMargin
     call WriteString
 
-    ; Left Section: C (0), C# (1), D (2), D# (3), E (4)
-    mov edx, OFFSET wTop4
+    ; Left Section: C (5) + C# (5) + D (3) + D# (5) + E (5) = 23 chars
+    mov edx, OFFSET wTop5
     mov ebx, 0
     call PrintWhitePart
 
@@ -140,7 +141,7 @@ row2_b1:
 draw_b1:
     call PrintBlackPart
 
-    mov edx, OFFSET wTop2
+    mov edx, OFFSET wTop3
     mov ebx, 2
     call PrintWhitePart
 
@@ -159,15 +160,15 @@ row2_b3:
 draw_b3:
     call PrintBlackPart
 
-    mov edx, OFFSET wTop4
+    mov edx, OFFSET wTop5
     mov ebx, 4
     call PrintWhitePart
 
     mov al, '|'
-    call WriteChar
+    call WriteChar                  ; Seam between E and F (col 24)
 
-    ; Right Section: F (5), F# (6), G (7), G# (8), A (9), A# (10), B (11)
-    mov edx, OFFSET wTop4
+    ; Right Section: F (5) + F# (5) + G (3) + G# (5) + A (3) + A# (5) + B (5) = 31 chars
+    mov edx, OFFSET wTop5
     mov ebx, 5
     call PrintWhitePart
 
@@ -186,7 +187,7 @@ row2_b6:
 draw_b6:
     call PrintBlackPart
 
-    mov edx, OFFSET wTop2
+    mov edx, OFFSET wTop3
     mov ebx, 7
     call PrintWhitePart
 
@@ -205,7 +206,7 @@ row2_b8:
 draw_b8:
     call PrintBlackPart
 
-    mov edx, OFFSET wTop2
+    mov edx, OFFSET wTop3
     mov ebx, 9
     call PrintWhitePart
 
@@ -224,7 +225,7 @@ row2_b10:
 draw_b10:
     call PrintBlackPart
 
-    mov edx, OFFSET wTop4
+    mov edx, OFFSET wTop5
     mov ebx, 11
     call PrintWhitePart
 
