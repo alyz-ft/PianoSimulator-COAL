@@ -20,11 +20,13 @@ INCLUDE piano.inc
     msgRecStart     BYTE "Recording ON (buffer cleared)  ", 0
     msgRecStop      BYTE "Recording OFF. Press P to play ", 0
     msgBye          BYTE "Exiting Piano Simulator. Bye!  ", 0
+    hMidiOut        DWORD 0
+
 
 .code
 main PROC
     call Clrscr                     ; Clear console once at startup
-
+    call InitAudio                  ; Initialize Windows MIDI Grand Piano
 main_loop:
     call DrawPiano                  ; Render UI and current status
     call ReadChar                   ; Read key into AL (no echo)
@@ -118,6 +120,7 @@ call_save_file:
     jmp main_loop
 
 quit_program:
+    call CloseAudio          ; Release MIDI synthesizer handle
     mov statusMsgPtr, OFFSET msgBye
     call DrawPiano
     call Crlf

@@ -72,8 +72,8 @@ play_rec_loop:
 
     mov eax, recFreq[esi * 4]
     mov ebx, recDur[esi * 4]
-    INVOKE Beep, eax, ebx
-    INVOKE Sleep, 40                ; Brief gap between consecutive notes
+    call PlayFreqMidi               ; truggers grand piano MIDI note
+    INVOKE Sleep, ebx
 
     inc esi
     jmp play_rec_loop
@@ -109,8 +109,8 @@ demo_loop:
 
     mov eax, demoFreq[esi * 4]
     mov ebx, demoDur[esi * 4]
-    INVOKE Beep, eax, ebx
-    INVOKE Sleep, 50
+    Icall PlayFreqMidi
+    INVOKE Sleep, ebx
 
     inc esi
     jmp demo_loop

@@ -1,230 +1,198 @@
 ; ============================================================================
-; piano_ui.asm - Console ASCII piano renderer, status bar, and key highlights
+; piano_audio.asm - Chromatic key lookup, octave scaling, and MIDI playback
 ; ============================================================================
 INCLUDE piano.inc
 
 .data
-    ; Color constants (Irvine32: foreground + background * 16)
-    COLOR_DEFAULT   EQU lightGray + (black * 16)
-    COLOR_TITLE     EQU lightCyan + (black * 16)
-    COLOR_ACTIVE    EQU yellow + (blue * 16)
-    COLOR_REC_ON    EQU lightRed + (black * 16)
-    COLOR_REC_OFF   EQU green + (black * 16)
+    ; Chromatic key layout: White keys (a,s,d,f,g,h,j) + Black keys (w,e,t,y,u)
+    keyMap      BYTE 'a', 'w', 's', 'e', 'd', 'f', 't', 'g', 'y', 'h', 'u', 'j'
 
-    ; Header & Status Strings
-    bannerLine1     BYTE "==========================================================", 0
-    bannerTitle     BYTE "        8086 / MASM INTERACTIVE PIANO SIMULATOR           ", 0
-    lblOctave       BYTE "  Octave: [", 0
-    lblOctClose     BYTE "]   |   Status: ", 0
-    txtRecOn        BYTE "[REC] ", 0
-    txtRecOff       BYTE "[IDLE]", 0
-    lblCount        BYTE "   |   Notes: ", 0
-    lblCountMax     BYTE "/100   ", 0
+    ; Base frequencies (Hz) for Octave 1 (C1 through B1) - kept for recording & file export
+    baseFreq    DWORD 33, 35, 37, 39, 41, 44, 46, 49, 52, 55, 58, 62
 
-    ; Piano Key Labels (indexed 0..11 in chromatic order)
-    ; 0=C(a), 1=C#(w), 2=D(s), 3=D#(e), 4=E(d), 5=F(f),
-    ; 6=F#(t), 7=G(g), 8=G#(y), 9=A(h), 10=A#(u), 11=B(j)
-    keyStr0         BYTE " [A:C ] ", 0
-    keyStr1         BYTE "[W:C#]", 0
-    keyStr2         BYTE " [S:D ] ", 0
-    keyStr3         BYTE "[E:D#]", 0
-    keyStr4         BYTE " [D:E ] ", 0
-    keyStr5         BYTE " [F:F ] ", 0
-    keyStr6         BYTE "[T:F#]", 0
-    keyStr7         BYTE " [G:G ] ", 0
-    keyStr8         BYTE "[Y:G#]", 0
-    keyStr9         BYTE " [H:A ] ", 0
-    keyStr10        BYTE "[U:A#]", 0
-    keyStr11        BYTE " [J:B ] ", 0
+    ; MIDI semitone offsets (0 = C, 1 = C#, ..., 11 = B)
+    midiOffset  BYTE 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
 
-    ; Spacing & Control Legend
-    indentBlack     BYTE "     ", 0
-    gapBlack        BYTE "  ", 0
-    gapMidBlack     BYTE "          ", 0
-    controlsLine1   BYTE "  Controls: [+] Octave Up   [-] Octave Down   [R] Record", 0
-    controlsLine2   BYTE "            [P] Play Rec    [M] Demo Song     [V] Save File  [Q] Quit", 0
-    lblFeedback     BYTE "  Message : ", 0
+    msgPlayed   BYTE "Playing note!                  ", 0
+    msgInvalid  BYTE "Invalid key! Use piano/controls", 0
 
 .code
 ; ----------------------------------------------------------------------------
-; PrintKeyHelper (Internal helper)
-; Prints string in EDX, highlighting it if EBX == activeKeyIdx
+; InitAudio
+; Opens the Windows General MIDI synthesizer and selects Acoustic Grand Piano (0).
 ; ----------------------------------------------------------------------------
-PrintKeyHelper PROC
-    cmp ebx, activeKeyIdx
-    jne normal_color
-    mov eax, COLOR_ACTIVE
-    call SetTextColor
-    jmp print_now
-
-normal_color:
-    mov eax, COLOR_DEFAULT
-    call SetTextColor
-
-print_now:
-    call WriteString
-    mov eax, COLOR_DEFAULT
-    call SetTextColor
+InitAudio PROC
+    pushad
+    INVOKE midiOutOpen, OFFSET hMidiOut, MIDI_MAPPER, 0, 0, 0
+    ; Program Change (0xC0) on Channel 0 -> Instrument 0 (Acoustic Grand Piano)
+    INVOKE midiOutShortMsg, hMidiOut, 000000C0h
+    popad
     ret
-PrintKeyHelper ENDP
+InitAudio ENDP
 
 ; ----------------------------------------------------------------------------
-; DrawPiano
-; Renders the header, status bar, 12-key visual piano, and controls legend.
+; CloseAudio
+; Releases the Windows MIDI device handle before program termination.
 ; ----------------------------------------------------------------------------
-DrawPiano PROC
+CloseAudio PROC
+    pushad
+    cmp hMidiOut, 0
+    je close_done
+    INVOKE midiOutClose, hMidiOut
+    mov hMidiOut, 0
+close_done:
+    popad
+    ret
+CloseAudio ENDP
+
+; ----------------------------------------------------------------------------
+; SendMidiNoteOn (Private Helper)
+; Triggers a Grand Piano Note-On message for MIDI note number in AL (0..127).
+; ----------------------------------------------------------------------------
+SendMidiNoteOn PROC
+    push eax
+    push ebx
+
+    and eax, 07Fh                   ; Clamp note number to valid MIDI range (0..127)
+    shl eax, 8                      ; Shift note into bits 8..15
+    or eax, 007F0090h               ; Status 0x90 (Note On Ch 0) + Velocity 0x7F (127)
+    INVOKE midiOutShortMsg, hMidiOut, eax
+
+    pop ebx
+    pop eax
+    ret
+SendMidiNoteOn ENDP
+
+; ----------------------------------------------------------------------------
+; PlayFreqMidi
+; Maps a frequency in EAX (Hz) to its closest MIDI note and triggers MIDI playback.
+; Receives: EAX = frequency in Hz
+; ----------------------------------------------------------------------------
+PlayFreqMidi PROC
     pushad
 
-    ; Reset cursor to top-left (0, 0) for flicker-free redraw
-    mov dx, 0
-    call Gotoxy
+    mov ebx, eax                    ; Target frequency in EBX
+    mov ecx, 1                      ; Octave counter (1..7)
 
-    ; 1. Title Banner
-    mov eax, COLOR_TITLE
-    call SetTextColor
-    mov edx, OFFSET bannerLine1
-    call WriteString
-    call Crlf
-    mov edx, OFFSET bannerTitle
-    call WriteString
-    call Crlf
-    mov edx, OFFSET bannerLine1
-    call WriteString
-    call Crlf
+find_octave_loop:
+    cmp ecx, 7
+    jge octave_found
+    mov eax, 62                     ; B1 base frequency
+    push ecx
+    dec cl
+    shl eax, cl                     ; Max frequency in current octave
+    pop ecx
+    cmp ebx, eax
+    jle octave_found
+    inc ecx
+    jmp find_octave_loop
 
-    ; 2. Status Bar (Octave | Recording State | Note Counter)
-    mov eax, COLOR_DEFAULT
-    call SetTextColor
-    mov edx, OFFSET lblOctave
-    call WriteString
+octave_found:
+    ; Find closest semitone index (0..11) in octave ECX
+    mov esi, 0
+    mov edi, 0                      ; Best matching index
+    mov edx, 07FFFFFFFh             ; Smallest frequency difference found
 
-    movzx eax, currentOctave
-    call WriteDec
+find_note_loop:
+    cmp esi, NUM_KEYS
+    jge trigger_mapped_midi
 
-    mov edx, OFFSET lblOctClose
-    call WriteString
+    mov eax, baseFreq[esi * 4]
+    push ecx
+    dec cl
+    shl eax, cl                     ; Candidate Hz
+    pop ecx
 
-    cmp isRecording, 1
-    jne show_idle
-    mov eax, COLOR_REC_ON
-    call SetTextColor
-    mov edx, OFFSET txtRecOn
-    call WriteString
-    jmp show_count
+    sub eax, ebx                    ; Difference = candidate - target
+    jns abs_diff_ok
+    neg eax                         ; Absolute value
+abs_diff_ok:
+    cmp eax, edx
+    jge next_semitone
+    mov edx, eax                    ; New closest match
+    mov edi, esi
+next_semitone:
+    inc esi
+    jmp find_note_loop
 
-show_idle:
-    mov eax, COLOR_REC_OFF
-    call SetTextColor
-    mov edx, OFFSET txtRecOff
-    call WriteString
-
-show_count:
-    mov eax, COLOR_DEFAULT
-    call SetTextColor
-    mov edx, OFFSET lblCount
-    call WriteString
-    mov eax, recCount
-    call WriteDec
-    mov edx, OFFSET lblCountMax
-    call WriteString
-    call Crlf
-
-    mov edx, OFFSET bannerLine1
-    call WriteString
-    call Crlf
-    call Crlf
-
-    ; 3. Top Row: Black / Sharp Keys (Indices 1, 3, 6, 8, 10)
-    mov edx, OFFSET indentBlack
-    call WriteString
-
-    mov ebx, 1
-    mov edx, OFFSET keyStr1         ; [W:C#]
-    call PrintKeyHelper
-
-    mov edx, OFFSET gapBlack
-    call WriteString
-
-    mov ebx, 3
-    mov edx, OFFSET keyStr3         ; [E:D#]
-    call PrintKeyHelper
-
-    mov edx, OFFSET gapMidBlack
-    call WriteString
-
-    mov ebx, 6
-    mov edx, OFFSET keyStr6         ; [T:F#]
-    call PrintKeyHelper
-
-    mov edx, OFFSET gapBlack
-    call WriteString
-
-    mov ebx, 8
-    mov edx, OFFSET keyStr8         ; [Y:G#]
-    call PrintKeyHelper
-
-    mov edx, OFFSET gapBlack
-    call WriteString
-
-    mov ebx, 10
-    mov edx, OFFSET keyStr10        ; [U:A#]
-    call PrintKeyHelper
-    call Crlf
-    call Crlf
-
-    ; 4. Bottom Row: White Keys (Indices 0, 2, 4, 5, 7, 9, 11)
-    mov ebx, 0
-    mov edx, OFFSET keyStr0         ; [A:C ]
-    call PrintKeyHelper
-
-    mov ebx, 2
-    mov edx, OFFSET keyStr2         ; [S:D ]
-    call PrintKeyHelper
-
-    mov ebx, 4
-    mov edx, OFFSET keyStr4         ; [D:E ]
-    call PrintKeyHelper
-
-    mov ebx, 5
-    mov edx, OFFSET keyStr5         ; [F:F ]
-    call PrintKeyHelper
-
-    mov ebx, 7
-    mov edx, OFFSET keyStr7         ; [G:G ]
-    call PrintKeyHelper
-
-    mov ebx, 9
-    mov edx, OFFSET keyStr9         ; [H:A ]
-    call PrintKeyHelper
-
-    mov ebx, 11
-    mov edx, OFFSET keyStr11        ; [J:B ]
-    call PrintKeyHelper
-    call Crlf
-    call Crlf
-
-    ; 5. Controls Legend & Status Feedback Line
-    mov edx, OFFSET bannerLine1
-    call WriteString
-    call Crlf
-    mov edx, OFFSET controlsLine1
-    call WriteString
-    call Crlf
-    mov edx, OFFSET controlsLine2
-    call WriteString
-    call Crlf
-    mov edx, OFFSET bannerLine1
-    call WriteString
-    call Crlf
-
-    mov edx, OFFSET lblFeedback
-    call WriteString
-    mov edx, statusMsgPtr
-    call WriteString
-    call Crlf
+trigger_mapped_midi:
+    ; MIDI Note = (octave + 1) * 12 + edi  (so C4 = 60)
+    mov eax, ecx
+    inc eax
+    imul eax, 12
+    add eax, edi
+    call SendMidiNoteOn
 
     popad
     ret
-DrawPiano ENDP
+PlayFreqMidi ENDP
+
+; ----------------------------------------------------------------------------
+; FindAndPlayKey
+; Searches keyMap for character in AL. Triggers instant non-blocking MIDI note,
+; updates UI highlight without lag, and records frequency if recording is ON.
+; Receives: AL = ASCII key pressed
+; Returns:  EAX = 1 if valid note played, 0 if key not found
+; ----------------------------------------------------------------------------
+FindAndPlayKey PROC
+    push ebx
+    push ecx
+    push edx
+    push esi
+
+    mov esi, 0                      ; Index = 0..11
+search_loop:
+    cmp esi, NUM_KEYS
+    jge not_found
+
+    cmp al, keyMap[esi]
+    je key_matched
+    inc esi
+    jmp search_loop
+
+key_matched:
+    ; 1. Compute MIDI note = (currentOctave + 1) * 12 + midiOffset[ESI]
+    movzx eax, currentOctave
+    inc eax
+    imul eax, 12
+    movzx edx, midiOffset[esi]
+    add eax, edx
+
+    ; 2. Fire instant non-blocking MIDI Grand Piano note!
+    call SendMidiNoteOn
+
+    ; 3. Calculate Hz frequency for recording & file export
+    mov eax, baseFreq[esi * 4]
+    mov cl, currentOctave
+    dec cl
+    shl eax, cl                     ; EAX = exact Hz
+
+    ; 4. Highlight pressed key on UI immediately (no freeze!)
+    mov activeKeyIdx, esi
+    mov statusMsgPtr, OFFSET msgPlayed
+    call DrawPiano
+
+    ; 5. Send note to recorder if recording mode is ON
+    cmp isRecording, 1
+    jne done_valid
+    mov ebx, DEFAULT_DUR
+    call RecordNote
+
+done_valid:
+    mov eax, 1
+    jmp cleanup
+
+not_found:
+    mov activeKeyIdx, -1
+    mov statusMsgPtr, OFFSET msgInvalid
+    mov eax, 0
+
+cleanup:
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    ret
+FindAndPlayKey ENDP
 
 END
