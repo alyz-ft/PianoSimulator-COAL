@@ -1,5 +1,5 @@
 ; ============================================================================
-; recorder.asm - Melody recording buffer, playback engine, and built-in demo
+; recorder.asm - Melody recording buffer with real-time rhythm/pause capture
 ; ============================================================================
 INCLUDE piano.inc
 
@@ -9,7 +9,6 @@ INCLUDE piano.inc
     recDur          DWORD MAX_RECORD_LEN DUP(0)
 
     ; --- Built-in Demo Song: "Twinkle, Twinkle, Little Star" (Octave 4) ---
-    ; Notes: C4, C4, G4, G4, A4, A4, G4 | F4, F4, E4, E4, D4, D4, C4
     demoFreq        DWORD 262, 262, 392, 392, 440, 440, 392
                     DWORD 349, 349, 330, 330, 294, 294, 262
     demoDur         DWORD 300, 300, 300, 300, 300, 300, 600
@@ -26,35 +25,65 @@ INCLUDE piano.inc
 .code
 ; ----------------------------------------------------------------------------
 ; RecordNote
-; Appends a played note's frequency and duration to the recording arrays.
-; Receives: EAX = frequency (Hz), EBX = duration (ms)
+; Appends a played note's frequency and measures real elapsed time (including
+; pauses) from the previous note using GetTickCount.
+; Receives: EAX = frequency (Hz), EBX = default duration (ms)
 ; ----------------------------------------------------------------------------
 RecordNote PROC
     push ecx
+    push edx
     push edi
 
     mov edi, recCount
     cmp edi, MAX_RECORD_LEN
     jge buffer_full
 
-    mov recFreq[edi * 4], eax       ; Store frequency
-    mov recDur[edi * 4], ebx        ; Store duration
+    ; Store new note's frequency and initial default duration
+    mov recFreq[edi * 4], eax
+    mov recDur[edi * 4], ebx
+
+    ; Measure real elapsed ms since previous note (captures pauses & rhythm!)
+    push edi
+    call GetTickCount               ; EAX = current system uptime in ms
+    pop edi
+
+    cmp edi, 0
+    je first_note_timestamp
+
+    mov edx, eax
+    sub edx, lastNoteTime           ; EDX = ms elapsed since previous note
+
+    ; Clamp interval to [80 ms .. 3000 ms] so rhythm stays natural
+    cmp edx, 80
+    jge check_max_pause
+    mov edx, 80
+check_max_pause:
+    cmp edx, 3000
+    jle save_prev_duration
+    mov edx, 3000
+
+save_prev_duration:
+    mov recDur[edi * 4 - 4], edx  ; Update previous note's total step time
+
+first_note_timestamp:
+    mov lastNoteTime, eax           ; Save timestamp for next note
     inc recCount
     jmp record_done
 
 buffer_full:
-    mov isRecording, 0              ; Automatically stop recording at limit
+    mov isRecording, 0
     mov statusMsgPtr, OFFSET msgBufFull
 
 record_done:
     pop edi
+    pop edx
     pop ecx
     ret
 RecordNote ENDP
 
 ; ----------------------------------------------------------------------------
 ; PlayRecorded
-; Plays back all notes currently stored in recFreq / recDur.
+; Replays recorded notes with their exact recorded timing and pauses.
 ; ----------------------------------------------------------------------------
 PlayRecorded PROC
     pushad
@@ -65,15 +94,15 @@ PlayRecorded PROC
     mov statusMsgPtr, OFFSET msgPlayingRec
     call DrawPiano
 
-    mov esi, 0                      ; Loop index
+    mov esi, 0
 play_rec_loop:
     cmp esi, recCount
     jge play_rec_done
 
     mov eax, recFreq[esi * 4]
     mov ebx, recDur[esi * 4]
-    call PlayFreqMidi               ; truggers grand piano MIDI note
-    INVOKE Sleep, ebx
+    call PlayFreqMidi               ; Trigger Grand Piano MIDI note
+    INVOKE Sleep, ebx               ; Wait exact recorded duration + pause
 
     inc esi
     jmp play_rec_loop
@@ -111,6 +140,7 @@ demo_loop:
     mov ebx, demoDur[esi * 4]
     call PlayFreqMidi
     INVOKE Sleep, ebx
+    INVOKE Sleep, 50
 
     inc esi
     jmp demo_loop
